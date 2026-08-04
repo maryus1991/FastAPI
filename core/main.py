@@ -1,103 +1,74 @@
-from fastapi import FastAPI, APIRouter, Form, status, Path, HTTPException
-from fastapi.responses import JSONResponse, Response
-from typing import Annotated
-
-"""
-    ایجاد هزینه جدید با اختصاص شناسه یکتا (POST)
-    دریافت همه هزینه‌ها (GET)
-    دریافت یک هزینه مشخص با شناسه (GET)
-    ویرایش یک هزینه مشخص با شناسه (PUT)
-    حذف یک هزینه مشخص با شناسه (DELETE)
-
-در صورت وجود نداشتن هزینه با شناسه مشخص، پاسخ مناسب (مثلاً 404) بازگردانده شود.
-
-برای هر عملیات کد وضعیت HTTP مناسب ارسال شود.
-
-"""
+from fastapi import FastAPI, HTTPException,status, Query, Path, Form, Body, File, UploadFile, APIRouter
+from fastapi.responses import JSONResponse
+from typing import Optional, Annotated, List
+from contextlib import asynccontextmanager
+import random
 
 
-class User:
-    costs = {
-         1: {"amount": 123, "description": "test"},
-         2: {"amount": 123, "description": "test"},
-         0: {"amount": 123, "description": "test"}
-    }
+@asynccontextmanager
+async def lifespan (app : FastAPI):
+    print( "\t", 123)
+    yield
+    print(456)
 
 
-    @classmethod
-    def router(cls, prefix=""):
-        
-        router = APIRouter(prefix=prefix)
-        router.add_api_route("/", cls.list, methods=['GET'])
-        router.add_api_route("/", cls.create, methods=['POST'])
+app = FastAPI(lifespan=lifespan, debug=True)
 
-        router.add_api_route("/{id}", cls.retrieve, methods=['GET'])
-        router.add_api_route("/{id}", cls.update, methods=['PUT'])
-        router.add_api_route("/{id}", cls.delete, methods=['DELETE'])
-
-
-        return router
-
-
-    @classmethod
-    def generate_id(cls):
-        return int(max(cls.costs)) + 1
-
-    @classmethod
-    def list(cls):
-        return JSONResponse(cls.costs, status_code=status.HTTP_200_OK)
-
-    @classmethod
-    def create(cls, 
-            amount: Annotated[int, Form(gt=0, le=10_000_000) ], 
-            description: Annotated[str, Form(max_length=250)] = None 
-        ):
-        
-        data = { cls.generate_id(): {"amount":amount, "description":description}}
-        cls.costs.update(data)
-        data.update({"message": "item added successfully"})
-        return JSONResponse(data, status_code=status.HTTP_201_CREATED)    
+names_db = [
+    {
+        "id": 1,
+        "name": "ali"
+    },
+    {
+        "id": 2,
+        "name": "maryam"
+    },
+    {
+        "id": 3,
+        "name": "arousha"
+    },
+]
 
 
-    @classmethod
-    def retrieve(cls, id:Annotated[int, Path] ):
-        try:
-            return JSONResponse(cls.costs[id], status_code=status.HTTP_200_OK)
-        except Exception :
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="ID not found")
+@app.get("/names")
+def names_list(search: Annotated[str, Query()] = None ):
+    result = names_db
+    if search:
+        result = [name for name in names_db if search.lower() in name["name"].lower()]
+    return JSONResponse(content=result,status_code=status.HTTP_200_OK)
+
+@app.get("/names/{item_id}")
+def names_detail(item_id: int ):
+    for name in names_db:
+        if name["id"] == item_id:
+            return JSONResponse(content=name, status_code=status.HTTP_200_OK)
+    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Name not found")
+
+@app.post("/names")
+def names_create(name: Annotated[str, Body(embed=True)], age: Annotated[int, Body()]):
+    new_name = {"id": random.randint(1,1000), "name": name}
+    names_db.append(new_name)
+    return JSONResponse(content=new_name, status_code=status.HTTP_201_CREATED)
+
+@app.put("/names/{item_id}")
+def names_update(item_id: int , name: str | None = Query(default=None)):
+    for n in names_db:
+        if n["id"] == item_id:
+            n["name"] = name
+            return JSONResponse(content={"message": f"Name with ID {item_id} updated successfully"}, status_code=status.HTTP_200_OK)
+    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Name not found")
+
+@app.delete("/names/{item_id}")
+def names_delete(item_id: int):
+    for i, n in enumerate(names_db):
+        if n["id"] == item_id:
+            del names_db[i]
+            return JSONResponse(content={"message": f"Name with ID {item_id} deleted successfully"}, status_code=status.HTTP_204_NO_CONTENT)
+    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Name not found")
 
 
-    @classmethod
-    def delete(cls, id:Annotated[int, Path] ):
-        try:
-            del cls.costs[id]
-            return Response(status_code=status.HTTP_204_NO_CONTENT)
-        except Exception as E:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="ID not found"+str(E))
-
-
-    @classmethod
-    def update(cls, id:Annotated[int, Path], 
-            amount: Annotated[int, Form(ge=0)] = None ,  
-            description: Annotated[str, Form(max_length=250)] = None
-        ):
-
-        try:
-            data = cls.costs[id]
-           
-            if amount is not None :
-                data["amount"] = amount
-                cls.costs[id] = data
-
-            if description:
-                data["description"] = description
-                cls.costs[id] = data
-
-            return JSONResponse({**data, "mesage": "item has been updated", "id": id} , status_code=status.HTTP_202_ACCEPTED)
-        
-        except Exception as E :
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="ID not found or invalid data has been sent | ERROR :‌" + str(E))
-
-
-app = FastAPI()
-app.include_router(User.router(), prefix="/costs")
+@app.post("/upload-file")
+async def uplaod_file(file: List[UploadFile] ):
+    print(file)
+    print(dir(file))
+    return {"file-size": dir(file)}
